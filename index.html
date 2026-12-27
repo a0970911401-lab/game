@@ -1,0 +1,1533 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>14週數位冒險大富翁 - 免登入多人連線房間版</title>
+  <!-- 載入 Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- 載入 Google Fonts: Noto Sans TC -->
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: 'Noto Sans TC', sans-serif;
+    }
+
+    body {
+      background: linear-gradient(135deg, #e0f2fe 0%, #fef9c3 50%, #fce7f3 100%);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* 15x15 環形棋盤網格 */
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(15, minmax(0, 1fr));
+      grid-template-rows: repeat(15, minmax(0, 1fr));
+      gap: 2px;
+      aspect-ratio: 1 / 1;
+      width: 100%;
+      max-width: 960px;
+      margin: 0 auto;
+      background: #cbd5e1;
+      padding: 4px;
+      border-radius: 16px;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.15);
+    }
+
+    .board-cell {
+      position: relative;
+      background: #ffffff;
+      border-radius: 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 1px;
+      font-size: 9px;
+      line-height: 1.1;
+      cursor: pointer;
+      transition: transform 0.18s ease, box-shadow 0.18s ease, z-index 0.18s;
+      overflow: hidden;
+      border: 1px solid #e2e8f0;
+      user-select: none;
+    }
+
+    .board-cell:hover {
+      transform: scale(1.65);
+      z-index: 40;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+      border-color: #3b82f6;
+    }
+
+    .board-cell.corner {
+      font-size: 10px;
+      font-weight: 900;
+      justify-content: center;
+      gap: 2px;
+    }
+
+    .center-hub {
+      grid-column: 2 / 15;
+      grid-row: 2 / 15;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(8px);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow: hidden;
+      border: 2px solid #bfdbfe;
+    }
+
+    /* 機會與命運卡由下而上彈出特效 */
+    @keyframes popFromBottom {
+      0% {
+        transform: translateY(120%) scale(0.75);
+        opacity: 0;
+      }
+      70% {
+        transform: translateY(-10%) scale(1.05);
+        opacity: 1;
+      }
+      100% {
+        transform: translateY(0) scale(1);
+        opacity: 1;
+      }
+    }
+
+    .card-pop-up {
+      animation: popFromBottom 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    /* 骰子晃動動畫 */
+    @keyframes diceShake {
+      0%, 100% { transform: rotate(0deg) scale(1); }
+      25% { transform: rotate(-18deg) scale(1.15); }
+      50% { transform: rotate(18deg) scale(1.2); }
+      75% { transform: rotate(-10deg) scale(1.1); }
+    }
+
+    .dice-rolling {
+      animation: diceShake 0.45s ease-in-out infinite;
+    }
+
+    /* 棋子微彈跳 */
+    .token-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+      border: 1.5px solid #fff;
+      font-size: 11px;
+      width: 18px;
+      height: 18px;
+      line-height: 1;
+    }
+
+    /* 自訂捲軸 */
+    .custom-scroll::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #93c5fd;
+      border-radius: 9999px;
+    }
+
+    /* 暫停鎖鏈覆蓋層 */
+    .chain-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15, 23, 42, 0.35);
+      border-radius: inherit;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body class="text-slate-800 p-2 sm:p-4">
+
+  <!-- 全域浮動提示 (替代 alert) -->
+  <div id="toastBox" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] hidden px-5 py-3 rounded-2xl shadow-xl font-bold text-sm sm:text-base transition-all duration-300 border-2"></div>
+
+  <!-- ========================================================= -->
+  <!-- 階段一：免登入房間大廳 (Lobby)                              -->
+  <!-- ========================================================= -->
+  <div id="lobbyView" class="max-w-4xl mx-auto mt-4 sm:mt-8">
+    <div class="bg-white/95 rounded-3xl shadow-2xl p-5 sm:p-8 border-4 border-sky-200">
+      <!-- 標題區 -->
+      <div class="text-center mb-6">
+        <div class="inline-flex items-center gap-2 bg-amber-100 text-amber-800 px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold mb-3 border border-amber-300">
+          <span>🎮 國中生 14 週課程結業派對版</span>
+          <span>•</span>
+          <span>免登入 Google 帳號</span>
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-black bg-gradient-to-r from-blue-600 via-purple-600 to-pink-500 bg-clip-text text-transparent">
+          14週數位冒險大富翁
+        </h1>
+        <p class="text-slate-500 mt-2 text-sm sm:text-base font-medium">
+          15×15 超大 56 格環形棋盤 • 電腦置產與 CPU 升級 • 目標金幣 <span class="text-amber-600 font-black">50,000</span>
+        </p>
+        <div id="authStatusBadge" class="mt-3 inline-flex items-center gap-2 text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span id="authStatusText">免登入匿名訪客模式初始化中...</span>
+        </div>
+      </div>
+
+      <!-- 個人設定：暱稱與棋子 -->
+      <div class="bg-sky-50/80 rounded-2xl p-4 sm:p-5 border-2 border-sky-100 mb-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+          <div>
+            <label class="block text-sm font-bold text-slate-700 mb-1.5">你的冒險暱稱</label>
+            <input id="playerNameInput" type="text" maxlength="10" placeholder="例如：小宇、程式小貓"
+              class="w-full px-4 py-3 rounded-xl border-2 border-sky-200 focus:border-blue-500 focus:outline-none font-bold text-slate-800 bg-white">
+          </div>
+          <div>
+            <label class="block text-sm font-bold text-slate-700 mb-1.5">選擇你的可愛棋子</label>
+            <div id="tokenSelector" class="flex flex-wrap gap-2">
+              <!-- 由 JS 產生 -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 建立房間 / 加入房間 雙欄 -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+        <!-- 建立房間 -->
+        <div class="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl p-5 border-2 border-blue-200 flex flex-col justify-between">
+          <div>
+            <h2 class="text-lg font-black text-blue-800 mb-1">🏠 建立新房間（當房主）</h2>
+            <p class="text-xs text-slate-600 mb-4">自動產生 6 碼房間代碼，一鍵複製連結傳給小學伴一起進房玩！</p>
+          </div>
+          <button id="createRoomBtn" onclick="window.handleCreateRoom()"
+            class="w-full py-3.5 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-black text-base shadow-lg active:scale-95 transition">
+            ✨ 立即建立房間
+          </button>
+        </div>
+
+        <!-- 加入房間 -->
+        <div class="bg-gradient-to-br from-pink-50 to-amber-50 rounded-2xl p-5 border-2 border-pink-200 flex flex-col justify-between">
+          <div>
+            <h2 class="text-lg font-black text-pink-700 mb-1">🔑 加入好友房間</h2>
+            <p class="text-xs text-slate-600 mb-2">輸入房主給你的 6 碼代碼，免登入立刻加入同一局！</p>
+            <input id="joinCodeInput" type="text" maxlength="6" placeholder="輸入 6 碼房間代碼"
+              class="w-full px-4 py-2.5 mb-3 rounded-xl border-2 border-pink-200 focus:border-pink-500 focus:outline-none font-black uppercase tracking-widest text-center text-slate-800 bg-white">
+          </div>
+          <button id="joinRoomBtn" onclick="window.handleJoinRoom()"
+            class="w-full py-3.5 rounded-xl bg-gradient-to-r from-pink-500 to-amber-500 hover:from-pink-600 hover:to-amber-600 text-white font-black text-base shadow-lg active:scale-95 transition">
+            🚀 加入房間
+          </button>
+        </div>
+      </div>
+
+      <!-- 本地單機多人快速測試按鈕 -->
+      <div class="text-center border-t border-slate-200 pt-4">
+        <button onclick="window.startLocalDemo()"
+          class="px-5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs sm:text-sm transition">
+          🖥️ 無網路 / 單機同畫面直接試玩（2～4 人本地模式）
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- 階段二：房間等待室 (Waiting Room)                           -->
+  <!-- ========================================================= -->
+  <div id="waitingView" class="hidden max-w-3xl mx-auto mt-6">
+    <div class="bg-white/95 rounded-3xl shadow-2xl p-6 sm:p-8 border-4 border-indigo-200">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-200">
+        <div>
+          <span class="text-xs font-bold text-indigo-600 bg-indigo-50 px-3 py-1 rounded-full">等待玩家加入中（最多 4 人）</span>
+          <h2 class="text-2xl font-black text-slate-800 mt-2">
+            房間代碼：<span id="displayRoomCode" class="text-blue-600 tracking-widest font-mono">------</span>
+          </h2>
+        </div>
+        <div class="flex gap-2">
+          <button onclick="window.copyRoomLink()"
+            class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm shadow active:scale-95 transition">
+            📋 複製房間連結
+          </button>
+          <button onclick="window.leaveRoom()"
+            class="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-sm transition">
+            離開
+          </button>
+        </div>
+      </div>
+
+      <div id="waitingPlayersGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
+        <!-- 由 JS 渲染 -->
+      </div>
+
+      <div id="hostControls" class="hidden flex flex-col sm:flex-row gap-3 justify-center">
+        <button onclick="window.hostStartGame()"
+          class="px-8 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-black text-lg shadow-lg active:scale-95 transition">
+          🎲 開始冒險！
+        </button>
+      </div>
+      <div id="guestWaitingMsg" class="hidden text-center text-slate-500 font-bold py-3 bg-slate-50 rounded-2xl">
+        ⏳ 等待房主按下「開始冒險！」...
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- 階段三：15x15 超大棋盤主遊戲畫面 (Game View)                 -->
+  <!-- ========================================================= -->
+  <div id="gameView" class="hidden max-w-[1400px] mx-auto">
+    <!-- 頂部狀態列 -->
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2 bg-white/90 rounded-2xl px-4 py-2 shadow border border-sky-200">
+      <div class="flex items-center gap-3">
+        <span class="font-black text-blue-700 text-sm sm:text-base">🎮 14週數位冒險大富翁</span>
+        <span class="text-xs font-bold bg-indigo-100 text-indigo-700 px-2.5 py-1 rounded-full">
+          房號：<span id="gameRoomCode">------</span>
+        </span>
+        <span id="connectionModeBadge" class="text-xs font-bold bg-emerald-100 text-emerald-700 px-2.5 py-1 rounded-full">
+          免登入訪客模式
+        </span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="window.toggleSound()" id="soundToggleBtn"
+          class="px-3 py-1.5 rounded-xl bg-sky-100 hover:bg-sky-200 text-sky-800 font-bold text-xs transition">
+          🔊 音效：開
+        </button>
+        <button onclick="window.copyRoomLink()"
+          class="px-3 py-1.5 rounded-xl bg-emerald-100 hover:bg-emerald-200 text-emerald-800 font-bold text-xs transition">
+          📋 分享連結
+        </button>
+        <button onclick="window.endGameNow()"
+          class="px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-bold text-xs shadow transition">
+          🏁 結束並結算
+        </button>
+      </div>
+    </div>
+
+    <!-- 15x15 棋盤 + 中央 13x13 儀表板 -->
+    <div id="boardGrid" class="board-grid">
+      <!-- 56 個外框格子由 JS 動態建立 -->
+
+      <!-- 中央 13x13 寬廣儀表板 -->
+      <div class="center-hub">
+        <!-- 當前玩家與目標 -->
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-blue-50 via-indigo-50 to-purple-50 rounded-xl p-2.5 border border-blue-200">
+          <div>
+            <div class="text-[11px] font-bold text-slate-500">目標金幣：50,000（先達成者獲勝）</div>
+            <div id="turnBanner" class="text-sm sm:text-lg font-black text-blue-800">
+              輪到：--
+            </div>
+          </div>
+          <div id="diceDisplay" class="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border-2 border-amber-300 shadow-sm">
+            <span id="diceIcon" class="text-2xl">🎲</span>
+            <span id="diceText" class="text-xs font-black text-amber-700">等待答題</span>
+          </div>
+        </div>
+
+        <!-- 操作按鈕列（嚴格控管僅當前玩家可操作） -->
+        <div id="actionControlsBar" class="flex flex-wrap items-center justify-center gap-2 bg-amber-50/90 p-2 rounded-xl border border-amber-200">
+          <button id="btnDrawQuestion" onclick="window.openQuestionModal()"
+            class="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600 text-white font-black text-xs sm:text-sm shadow active:scale-95 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            📝 抽題答題（解鎖骰子）
+          </button>
+          <button id="btnRollDice" onclick="window.rollMainDice()"
+            class="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-black text-xs sm:text-sm shadow active:scale-95 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            🎲 擲骰子前進 (1~6)
+          </button>
+          <div id="notMyTurnHint" class="hidden text-xs sm:text-sm font-black text-slate-500 px-3 py-1.5 bg-white rounded-xl border border-slate-200">
+            ⏳ 等待其他玩家操作中...
+          </div>
+        </div>
+
+        <!-- 玩家資產卡片（含 50,000 進度條與鎖鏈 X 特效） -->
+        <div id="playersStatusGrid" class="grid grid-cols-2 gap-2">
+          <!-- 由 JS 渲染 -->
+        </div>
+
+        <!-- 滑鼠懸停格子即時詳情列 -->
+        <div id="hoverCellInfo" class="bg-sky-50 rounded-xl px-3 py-1.5 border border-sky-200 text-xs font-bold text-sky-900 flex items-center justify-between gap-2">
+          <span>💡 滑鼠移到或點擊棋盤格子，可查看編號、電腦價格、擁有者與過路費</span>
+          <span class="text-sky-600 whitespace-nowrap">CPU 升級：1 CPU + 300 💰</span>
+        </div>
+
+        <!-- 即時冒險紀錄 -->
+        <div class="flex-1 min-h-0 flex flex-col bg-slate-50 rounded-xl border border-slate-200 p-2">
+          <div class="text-[11px] font-black text-slate-600 mb-1 flex items-center justify-between">
+            <span>📜 即時冒險紀錄</span>
+            <span class="text-[10px] text-slate-400">最新訊息在最上方</span>
+          </div>
+          <div id="gameLog" class="flex-1 overflow-y-auto custom-scroll space-y-1 text-xs pr-1">
+            <!-- 由 JS 渲染 -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- Modal 1：答題視窗（24 題 14 週課程精華）                   -->
+  <!-- ========================================================= -->
+  <div id="questionModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-lg w-full p-6 border-4 border-blue-300 card-pop-up">
+      <div class="flex items-center justify-between mb-3">
+        <span id="qCategory" class="text-xs font-black bg-blue-100 text-blue-700 px-3 py-1 rounded-full">14週課程挑戰</span>
+        <span class="text-xs font-bold text-amber-600">答對 +100 💰 並解鎖骰子</span>
+      </div>
+      <h3 id="qText" class="text-lg font-black text-slate-800 mb-4 leading-snug">題目載入中...</h3>
+      <div id="qOptions" class="space-y-2.5 mb-4">
+        <!-- 4 個選項 -->
+      </div>
+      <div id="qFeedback" class="hidden rounded-2xl p-3.5 text-sm font-bold mb-3 border-2"></div>
+      <button id="qCloseBtn" onclick="window.closeQuestionModal()"
+        class="hidden w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-base shadow transition">
+        確定
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- Modal 2：機會卡 / 命運卡（由下而上彈出特效）               -->
+  <!-- ========================================================= -->
+  <div id="cardModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div id="cardModalInner" class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 border-4 border-purple-300 card-pop-up text-center">
+      <div id="cardBadge" class="inline-block text-xs font-black px-4 py-1 rounded-full mb-2">機會卡</div>
+      <div id="cardEmoji" class="text-5xl my-2">🎁</div>
+      <h3 id="cardTitle" class="text-2xl font-black text-slate-800 mb-2">卡片標題</h3>
+      <p id="cardDesc" class="text-sm font-bold text-slate-600 mb-4">卡片說明</p>
+
+      <!-- 動態互動區（例如：12 面骰子、選擇玩家鎖鏈暫停、選擇移動格數） -->
+      <div id="cardInteractiveArea" class="mb-4"></div>
+
+      <button id="cardConfirmBtn" onclick="window.confirmCardEffect()"
+        class="w-full py-3 rounded-xl bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-black text-base shadow-lg transition">
+        套用效果
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- Modal 3：電腦置產 / 升級彈窗                               -->
+  <!-- ========================================================= -->
+  <div id="propertyModal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-6 border-4 border-emerald-300 card-pop-up text-center">
+      <div class="text-4xl mb-2">💻</div>
+      <h3 id="propTitle" class="text-xl font-black text-slate-800 mb-1">電腦置產格</h3>
+      <p id="propSub" class="text-sm font-bold text-slate-600 mb-4"></p>
+      <div id="propActions" class="flex flex-col gap-2"></div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- Modal 4：結業結算與電子徽章排行榜                          -->
+  <!-- ========================================================= -->
+  <div id="victoryModal" class="fixed inset-0 z-50 hidden bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-xl w-full p-6 sm:p-8 border-4 border-amber-300 card-pop-up text-center">
+      <div class="text-5xl mb-2">🏆</div>
+      <h2 class="text-3xl font-black bg-gradient-to-r from-amber-500 to-pink-500 bg-clip-text text-transparent mb-1">
+        結業頒獎典禮
+      </h2>
+      <p id="victoryReason" class="text-sm font-bold text-slate-500 mb-5">恭喜達成目標或老師結束結算！</p>
+      <div id="victoryRankList" class="space-y-2.5 mb-6 text-left"></div>
+      <button onclick="window.location.reload()"
+        class="px-8 py-3 rounded-2xl bg-gradient-to-r from-blue-500 to-indigo-600 text-white font-black shadow-lg hover:scale-105 transition">
+        🔄 返回大廳再玩一局
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- 主程式（含 Firebase 免登入匿名連線 + 本地單機雙模引擎）     -->
+  <!-- ========================================================= -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // -------------------- 常數與設定 --------------------
+    const TARGET_COINS = 50000;
+    const START_COINS = 1500;
+    const PASS_START_BONUS = 500;
+    const UPGRADE_COST = 300;
+    const TOTAL_CELLS = 56; // 15x15 外框：4 角落 + 4*13 = 56 格
+
+    const TOKEN_OPTIONS = [
+      { id: 'cat', emoji: '🐱', label: '小貓', color: '#f97316' },
+      { id: 'rocket', emoji: '🚀', label: '火箭', color: '#3b82f6' },
+      { id: 'star', emoji: '⭐', label: '星星', color: '#eab308' },
+      { id: 'shield', emoji: '🛡️', label: '盾牌', color: '#10b981' },
+      { id: 'fox', emoji: '🦊', label: '小狐', color: '#ec4899' },
+      { id: 'dino', emoji: '🦖', label: '恐龍', color: '#8b5cf6' }
+    ];
+
+    const COMPUTER_TIERS = [
+      { tier: 1, name: '低階電腦', price: 600, toll: 120, color: '#dbeafe', badge: '💻低階' },
+      { tier: 2, name: '中階電腦', price: 1000, toll: 200, color: '#fef9c3', badge: '🖥️中階' },
+      { tier: 3, name: '高階電腦', price: 1800, toll: 360, color: '#fce7f3', badge: '⚡高階' },
+      { tier: 4, name: '超級電腦', price: 5000, toll: 1000, color: '#ede9fe', badge: '🚀超級' }
+    ];
+
+    // 24 題涵蓋 14 週課程精華題庫
+    const QUESTION_BANK = [
+      { cat: '硬體與軟體', q: '下列哪一個是屬於「看得見、摸得到的實體零件」（硬體）？', opts: ['螢幕與滑鼠', 'Zoom 視訊軟體', 'Windows 作業系統', '手遊 App'], ans: 0, exp: '螢幕、滑鼠、鍵盤與主機都屬於摸得到的「硬體」！' },
+      { cat: 'CPU 大腦', q: '如果把電腦比喻成人類，哪一個零件最像負責思考計算的「大腦」？', opts: ['滑鼠', '中央處理器 (CPU)', '螢幕', '喇叭'], ans: 1, exp: 'CPU 是中央處理器，負責所有運算與判斷。' },
+      { cat: '輸入設備', q: '你在鍵盤上按下英文字母「A」，鍵盤屬於哪一種設備？', opts: ['輸出設備', '儲存設備', '輸入設備 (Input)', '處理設備'], ans: 2, exp: '鍵盤與滑鼠用來把指令「輸入」給電腦。' },
+      { cat: '輸出設備', q: '電腦用來把遊戲畫面顯示出來的「螢幕」，屬於哪一種設備？', opts: ['輸出設備 (Output)', '輸入設備', '記憶體', '電源供應器'], ans: 0, exp: '螢幕與喇叭會將結果「輸出」呈現給我們看。' },
+      { cat: 'IPO 模型', q: '電腦運作的 IPO 模型中，字母「I」代表什麼？', opts: ['Internet', 'Input (輸入)', 'Image', 'Item'], ans: 1, exp: 'IPO 代表 Input(輸入) → Process(處理) → Output(輸出)。' },
+      { cat: 'IPO 模型', q: '自動販賣機投入硬幣後掉出飲料，這流程的「O (輸出)」是什麼？', opts: ['投入 10 元硬幣', '檢查錢夠不夠', '掉出飲料與找零', '按下按鈕'], ans: 2, exp: '掉出飲料就是最終呈現出來的輸出結果！' },
+      { cat: '作業系統', q: '把電腦比喻成大樓，「作業系統 (OS)」最像什麼角色？', opts: ['管理硬體與程式的大管家', '單純的打字工具', '螢幕外殼', '滑鼠墊'], ans: 0, exp: 'Windows、macOS 等作業系統像大管家一樣管理資源。' },
+      { cat: '檔案管理', q: '在 Windows 中用來管理照片、文件與資料夾的內建工具是？', opts: ['垃圾桶', '檔案總管', '計算機', '小畫家'], ans: 1, exp: '「檔案總管」可以建立資料夾與整理所有檔案。' },
+      { cat: '系統急救', q: '電腦突然當機卡住時，可以呼叫哪個工具來「強制結束」程式？', opts: ['工作管理員', '檔案總管', '控制台', '桌面設定'], ans: 0, exp: '工作管理員能查看並強制關閉無回應的程式。' },
+      { cat: 'Scratch 介面', q: 'Scratch 中擺放像樂高一樣的「程式積木區」在畫面的哪裡？', opts: ['右側', '左側', '最下方', '舞台區裡面'], ans: 1, exp: '左側是積木區、中間是編輯區、右側是舞台區。' },
+      { cat: 'Scratch 積木', q: '黃色的【當綠旗被點擊時】積木屬於哪一類？', opts: ['動作積木', '外觀積木', '事件積木', '變數積木'], ans: 2, exp: '黃色事件積木就像程式的開關！' },
+      { cat: 'Scratch 積木', q: '藍色的【移動 10 步】與紫色的【說出 Hello】分別控制什麼？', opts: ['動作與外觀', '音效與變數', '偵測與運算', '開關與結束'], ans: 0, exp: '藍色負責動作位置，紫色負責外觀與說話。' },
+      { cat: '條件判斷', q: '「如果下雨，就帶傘；否則不帶」這屬於程式中的哪個觀念？', opts: ['重複迴圈', '條件判斷 (If-Then)', '建立分身', '廣播訊息'], ans: 1, exp: '條件判斷讓電腦學會依照情況做決定。' },
+      { cat: '重複迴圈', q: '想讓角色一直不斷重複走路，要把動作積木放進哪裡？', opts: ['重複無限次', '說出 Hello', '停止全部', '隱藏角色'], ans: 0, exp: '黃橘色的【重複無限次】會讓動作不斷循環。' },
+      { cat: '重複迴圈', q: '生活中的哪一個情境最符合「重複迴圈 (Loop)」？', opts: ['關一次鬧鐘', '音樂按下「單曲循環」', '考完試交卷', '買一杯飲料'], ans: 1, exp: '單曲循環會一直重複播放同一首歌。' },
+      { cat: '變數與記分板', q: '在程式中，「變數」最適合用生活中的哪樣東西來比喻？', opts: ['裝數字的箱子 / 記分板', '螢幕保護貼', '垃圾桶', '耳機線'], ans: 0, exp: '變數是用來儲存與改變數值（例如分數、時間）的箱子。' },
+      { cat: 'POPCAT 實作', q: '在簡易點擊加分遊戲中，點綠旗時必須把分數設為多少？', opts: ['100', '999', '0（歸零）', '-10'], ans: 2, exp: '開局先將分數設為 0，每次重玩才不會累積上一局的分數。' },
+      { cat: '廣播訊息', q: '想讓不同角色與背景之間互相傳遞訊號，應該使用什麼積木？', opts: ['廣播訊息', '刪除角色', '隱藏自己', '播放音效'], ans: 0, exp: '廣播就像學校廣播，所有放了【當收到】的角色都能收到！' },
+      { cat: '終極密碼', q: '「終極密碼」遊戲中，電腦要怎麼自己想出一個神秘數字？', opts: ['固定寫死 50', '在 1 到 100 之間隨機取數', '問滑鼠', '隨便打字'], ans: 1, exp: '使用綠色【隨機取數】積木就能每次產生不同密碼。' },
+      { cat: '終極密碼', q: '想讓玩家在舞台下方輸入猜測的數字，要用哪個藍色積木？', opts: ['詢問並等待', '移動 10 步', '換下一個造型', '停止全部'], ans: 0, exp: '【詢問並等待】會跳出輸入框，並把結果存在【答案】裡。' },
+      { cat: '分身魔法師', q: '用「魔法印章」比喻，蓋出來的圖案全部消失時，誰還留在原地？', opts: ['本尊（印章本身）', '背景', '音效', '沒有人'], ans: 0, exp: '刪除分身只會清除分身，本尊依然安全留在原地。' },
+      { cat: '密碼安全', q: '下列哪一組密碼最容易被駭客猜中？', opts: ['生日 + 手機後四碼', '大小寫英文 + 數字 + 符號', '12 碼無意義句子', '隨機產生的長密碼'], ans: 0, exp: '千萬不要用生日或電話當密碼，並記得開啟雙重驗證 (2FA)！' },
+      { cat: '網路防詐', q: '收到「限時免費領獎短網址」簡訊，最安全的做法是？', opts: ['立刻點進去輸入帳密', '轉傳給所有同學', '不亂點連結，改從官方管道查證', '直接匯款'], ans: 2, exp: '謹記防詐三字訣：不亂點、不亂給、先查證！' },
+      { cat: '165 查證', q: '接到自稱客服要求去 ATM「解除分期付款」，應該撥打幾號查證？', opts: ['119', '165 反詐騙專線', '104', '117'], ans: 1, exp: 'ATM 無法解除分期付款！遇到可疑來電請立刻掛斷並撥 165。' }
+    ];
+
+    // 20 個電腦置產格索引（均勻分布在 56 格中）
+    const PROPERTY_CONFIG = {
+      1: 1, 3: 2, 6: 1, 9: 3, 12: 2,
+      16: 1, 19: 3, 22: 2, 25: 4, 27: 1,
+      30: 2, 33: 3, 36: 1, 39: 2, 41: 4,
+      44: 1, 47: 3, 50: 2, 52: 1, 54: 4
+    };
+
+    const CHANCE_CELLS = new Set([4, 10, 17, 24, 31, 38, 45, 51]);
+    const FATE_CELLS = new Set([7, 13, 20, 26, 34, 40, 48, 53]);
+
+    // 建立 56 格棋盤資料
+    const BOARD_CELLS = Array.from({ length: TOTAL_CELLS }, (_, i) => {
+      if (i === 0) return { index: 0, type: 'start', name: '起點', icon: '🏁', desc: '通過領 +500 💰' };
+      if (i === 14) return { index: 14, type: 'rest', name: '護眼休息', icon: '☕', desc: '遠眺放鬆 +100 💰' };
+      if (i === 28) return { index: 28, type: 'bonus', name: '防詐護盾', icon: '🛡️', desc: '答題加碼 +300 💰' };
+      if (i === 42) return { index: 42, type: 'bonus', name: '程式寶箱', icon: '🎁', desc: '獲得 +200 💰' };
+      if (PROPERTY_CONFIG[i]) {
+        const t = COMPUTER_TIERS[PROPERTY_CONFIG[i] - 1];
+        return {
+          index: i, type: 'property', name: t.name, icon: t.tier === 4 ? '🚀' : '💻',
+          tier: t.tier, price: t.price, toll: t.toll, color: t.color, badge: t.badge
+        };
+      }
+      if (CHANCE_CELLS.has(i)) return { index: i, type: 'chance', name: '機會卡', icon: '✨', desc: '抽取機會卡' };
+      if (FATE_CELLS.has(i)) return { index: i, type: 'fate', name: '命運卡', icon: '🔮', desc: '抽取命運卡' };
+      return { index: i, type: 'study', name: '數位補給', icon: '⭐', desc: '獲得 +100 金幣' };
+    });
+
+    // 將 0~55 索引對應到 15x15 網格的 (row, col)（1-indexed）
+    function getGridPos(index) {
+      if (index <= 14) return { row: 1, col: index + 1 }; // 上排 0~14 (15格)
+      if (index <= 28) return { row: (index - 14) + 1, col: 15 }; // 右排 14~28 (15格)
+      if (index <= 42) return { row: 15, col: 15 - (index - 28) }; // 下排 28~42 (15格)
+      return { row: 15 - (index - 42), col: 1 }; // 左排 42~55 (15格)
+    }
+
+    // -------------------- Web Audio 音效 --------------------
+    let audioCtx = null;
+    let soundEnabled = true;
+
+    function playTone(freq, duration = 0.12, type = 'sine', vol = 0.12) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
+    }
+
+    function playCorrectSound() {
+      playTone(523, 0.1, 'triangle');
+      setTimeout(() => playTone(659, 0.1, 'triangle'), 90);
+      setTimeout(() => playTone(784, 0.18, 'triangle'), 180);
+    }
+
+    function playWrongSound() {
+      playTone(220, 0.2, 'sawtooth', 0.08);
+      setTimeout(() => playTone(165, 0.28, 'sawtooth', 0.08), 150);
+    }
+
+    function playDiceSound() {
+      for (let i = 0; i < 4; i++) {
+        setTimeout(() => playTone(300 + i * 90, 0.06, 'square', 0.05), i * 65);
+      }
+    }
+
+    window.toggleSound = function () {
+      soundEnabled = !soundEnabled;
+      document.getElementById('soundToggleBtn').textContent = soundEnabled ? '🔊 音效：開' : '🔇 音效：關';
+    };
+
+    // -------------------- 匿名訪客 ID & Firebase 初始化 --------------------
+    let selectedToken = TOKEN_OPTIONS[0].id;
+    let myPlayerId = sessionStorage.getItem('monopoly_guest_id');
+    if (!myPlayerId) {
+      myPlayerId = 'guest_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      sessionStorage.setItem('monopoly_guest_id', myPlayerId);
+    }
+
+    let db = null;
+    let auth = null;
+    let isOnlineMode = false;
+    let unsubscribeRoom = null;
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'digital-monopoly-14w';
+
+    async function initFirebase() {
+      const badge = document.getElementById('authStatusText');
+      try {
+        if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+          const firebaseConfig = JSON.parse(__firebase_config);
+          const app = initializeApp(firebaseConfig);
+          auth = getAuth(app);
+          db = getFirestore(app);
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            await signInAnonymously(auth);
+          }
+          isOnlineMode = true;
+          badge.textContent = '免登入匿名訪客模式已就緒（支援即時多人連線）';
+        } else {
+          isOnlineMode = false;
+          badge.textContent = '免登入訪客模式已就緒（本地單機 / 多人同樂模式）';
+        }
+      } catch (err) {
+        console.warn('Firebase fallback to local mode:', err);
+        isOnlineMode = false;
+        badge.textContent = '免登入訪客模式已就緒（本地單機模式）';
+      }
+    }
+
+    // -------------------- 遊戲狀態 --------------------
+    let roomCode = null;
+    let roomState = null; // 完整房間狀態
+    let currentQuestion = null;
+    let pendingCardEffect = null;
+
+    function createToast(msg, type = 'info') {
+      const box = document.getElementById('toastBox');
+      const colors = {
+        info: 'bg-blue-50 text-blue-800 border-blue-300',
+        success: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+        warn: 'bg-amber-50 text-amber-800 border-amber-300',
+        error: 'bg-rose-50 text-rose-800 border-rose-300'
+      };
+      box.className = `fixed top-4 left-1/2 -translate-x-1/2 z-[100] px-5 py-3 rounded-2xl shadow-xl font-bold text-sm sm:text-base transition-all duration-300 border-2 ${colors[type] || colors.info}`;
+      box.textContent = msg;
+      box.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => box.classList.add('hidden'), 2600);
+    }
+
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      return code;
+    }
+
+    function getMyName() {
+      const val = document.getElementById('playerNameInput').value.trim();
+      return val || '冒險者' + myPlayerId.slice(-3);
+    }
+
+    function getTokenObj(id) {
+      return TOKEN_OPTIONS.find(t => t.id === id) || TOKEN_OPTIONS[0];
+    }
+
+    // 渲染棋子選擇器
+    function renderTokenSelector() {
+      const wrap = document.getElementById('tokenSelector');
+      wrap.innerHTML = TOKEN_OPTIONS.map(t => `
+        <button type="button" onclick="window.selectToken('${t.id}')"
+          class="px-3 py-2 rounded-xl border-2 font-bold text-sm flex items-center gap-1 transition ${
+            selectedToken === t.id ? 'bg-blue-100 border-blue-500 scale-105 shadow' : 'bg-white border-slate-200 hover:border-blue-300'
+          }">
+          <span class="text-lg">${t.emoji}</span>
+          <span>${t.label}</span>
+        </button>
+      `).join('');
+    }
+
+    window.selectToken = function (id) {
+      selectedToken = id;
+      renderTokenSelector();
+    };
+
+    // -------------------- 狀態同步 --------------------
+    function getRoomDocRef(code) {
+      return doc(db, 'artifacts', appId, 'public', 'data', 'monopoly_rooms', code);
+    }
+
+    async function saveRoomState(newState) {
+      roomState = newState;
+      if (isOnlineMode && db && roomCode) {
+        try {
+          await setDoc(getRoomDocRef(roomCode), newState);
+        } catch (err) {
+          console.error('Sync error:', err);
+          createToast('雲端同步失敗，改由本地更新', 'warn');
+        }
+      }
+      renderCurrentView();
+    }
+
+    function subscribeRoom(code) {
+      if (!isOnlineMode || !db) return;
+      if (unsubscribeRoom) unsubscribeRoom();
+      unsubscribeRoom = onSnapshot(getRoomDocRef(code), (snap) => {
+        if (snap.exists()) {
+          roomState = snap.data();
+          renderCurrentView();
+        }
+      }, (err) => {
+        console.error('onSnapshot error:', err);
+      });
+    }
+
+    // -------------------- 大廳操作 --------------------
+    window.handleCreateRoom = async function () {
+      const code = generateRoomCode();
+      roomCode = code;
+      const newPlayer = {
+        id: myPlayerId,
+        name: getMyName(),
+        token: selectedToken,
+        pos: 0,
+        coins: START_COINS,
+        cpus: 0,
+        skipTurns: 0,
+        freePass: false,
+        correctCount: 0,
+        isHost: true
+      };
+      const initState = {
+        code,
+        phase: 'waiting', // waiting | playing | ended
+        hostId: myPlayerId,
+        players: [newPlayer],
+        currentTurnIdx: 0,
+        turnStep: 'need_answer', // need_answer | can_roll | busy
+        properties: {}, // { cellIndex: { ownerId, tier } }
+        logs: [`🎉 房主 ${newPlayer.name} 建立了房間 ${code}！`],
+        winnerReason: ''
+      };
+      await saveRoomState(initState);
+      if (isOnlineMode) subscribeRoom(code);
+      createToast(`已建立房間 ${code}！快分享代碼給小學伴吧！`, 'success');
+    };
+
+    window.handleJoinRoom = async function () {
+      const code = document.getElementById('joinCodeInput').value.trim().toUpperCase();
+      if (code.length < 4) {
+        createToast('請輸入正確的 6 碼房間代碼', 'warn');
+        return;
+      }
+      if (!isOnlineMode || !db) {
+        createToast('目前為離線本地模式，請改用「建立房間」或「單機試玩」', 'warn');
+        return;
+      }
+      try {
+        const snap = await getDoc(getRoomDocRef(code));
+        if (!snap.exists()) {
+          createToast('找不到這個房間代碼，請確認是否輸入正確', 'error');
+          return;
+        }
+        const data = snap.data();
+        if (data.players.length >= 4 && !data.players.some(p => p.id === myPlayerId)) {
+          createToast('這個房間已經額滿（最多 4 人）', 'warn');
+          return;
+        }
+        roomCode = code;
+        if (!data.players.some(p => p.id === myPlayerId)) {
+          data.players.push({
+            id: myPlayerId,
+            name: getMyName(),
+            token: selectedToken,
+            pos: 0,
+            coins: START_COINS,
+            cpus: 0,
+            skipTurns: 0,
+            freePass: false,
+            correctCount: 0,
+            isHost: false
+          });
+          data.logs.unshift(`👋 ${getMyName()} 加入了房間！`);
+          await setDoc(getRoomDocRef(code), data);
+        }
+        roomState = data;
+        subscribeRoom(code);
+        renderCurrentView();
+        createToast(`成功加入房間 ${code}！`, 'success');
+      } catch (err) {
+        console.error(err);
+        createToast('加入房間失敗，請稍後再試', 'error');
+      }
+    };
+
+    window.startLocalDemo = function () {
+      roomCode = 'LOCAL1';
+      roomState = {
+        code: 'LOCAL1',
+        phase: 'playing',
+        hostId: myPlayerId,
+        isLocalDemo: true,
+        players: [
+          { id: myPlayerId, name: getMyName(), token: selectedToken, pos: 0, coins: START_COINS, cpus: 0, skipTurns: 0, freePass: false, correctCount: 0, isHost: true },
+          { id: 'bot_2', name: '小貓夥伴', token: 'cat', pos: 0, coins: START_COINS, cpus: 0, skipTurns: 0, freePass: false, correctCount: 0, isHost: false }
+        ],
+        currentTurnIdx: 0,
+        turnStep: 'need_answer',
+        properties: {},
+        logs: ['🖥️ 本地同畫面試玩開始！每人開局 1,500 金幣，目標 50,000！'],
+        winnerReason: ''
+      };
+      renderCurrentView();
+      createToast('已啟動本地同畫面雙人試玩模式！', 'success');
+    };
+
+    window.copyRoomLink = function () {
+      const url = new URL(window.location.href);
+      if (roomCode) url.searchParams.set('room', roomCode);
+      const text = url.toString();
+      const input = document.createElement('input');
+      input.value = text;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand('copy');
+      document.body.removeChild(input);
+      createToast(`已複製房間連結！（代碼：${roomCode}）`, 'success');
+    };
+
+    window.leaveRoom = function () {
+      if (unsubscribeRoom) unsubscribeRoom();
+      roomCode = null;
+      roomState = null;
+      renderCurrentView();
+    };
+
+    window.hostStartGame = async function () {
+      if (!roomState) return;
+      roomState.phase = 'playing';
+      roomState.logs.unshift('🚀 遊戲正式開始！祝大家數位冒險順利！');
+      await saveRoomState(roomState);
+    };
+
+    // -------------------- 畫面切換與渲染 --------------------
+    function renderCurrentView() {
+      const lobby = document.getElementById('lobbyView');
+      const waiting = document.getElementById('waitingView');
+      const game = document.getElementById('gameView');
+
+      if (!roomState) {
+        lobby.classList.remove('hidden');
+        waiting.classList.add('hidden');
+        game.classList.add('hidden');
+        return;
+      }
+
+      if (roomState.phase === 'waiting') {
+        lobby.classList.add('hidden');
+        waiting.classList.remove('hidden');
+        game.classList.add('hidden');
+        renderWaitingRoom();
+        return;
+      }
+
+      lobby.classList.add('hidden');
+      waiting.classList.add('hidden');
+      game.classList.remove('hidden');
+      renderBoardAndHUD();
+
+      if (roomState.phase === 'ended') {
+        showVictoryModal();
+      }
+    }
+
+    function renderWaitingRoom() {
+      document.getElementById('displayRoomCode').textContent = roomState.code;
+      const grid = document.getElementById('waitingPlayersGrid');
+      grid.innerHTML = roomState.players.map(p => {
+        const tk = getTokenObj(p.token);
+        return `
+          <div class="flex items-center gap-3 bg-sky-50 rounded-2xl p-3.5 border-2 border-sky-200">
+            <div class="w-12 h-12 rounded-full flex items-center justify-center text-2xl bg-white shadow border-2 border-white" style="background:${tk.color}22">
+              ${tk.emoji}
+            </div>
+            <div>
+              <div class="font-black text-slate-800">${p.name} ${p.isHost ? '<span class="text-xs bg-amber-200 text-amber-800 px-2 py-0.5 rounded-full ml-1">房主</span>' : ''}</div>
+              <div class="text-xs text-slate-500 font-bold">棋子：${tk.label} ${p.id === myPlayerId ? '（你）' : ''}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const isHost = roomState.hostId === myPlayerId;
+      document.getElementById('hostControls').classList.toggle('hidden', !isHost);
+      document.getElementById('guestWaitingMsg').classList.toggle('hidden', isHost);
+    }
+
+    // 建立 56 個格子 DOM（僅建立一次）
+    let boardCellsBuilt = false;
+    function buildBoardCellsOnce() {
+      if (boardCellsBuilt) return;
+      const grid = document.getElementById('boardGrid');
+      BOARD_CELLS.forEach(cell => {
+        const pos = getGridPos(cell.index);
+        const el = document.createElement('div');
+        el.id = `cell-${cell.index}`;
+        el.className = `board-cell ${cell.index % 14 === 0 ? 'corner' : ''}`;
+        el.style.gridRow = pos.row;
+        el.style.gridColumn = pos.col;
+        el.onmouseenter = () => updateHoverInfo(cell.index);
+        el.onclick = () => onCellClick(cell.index);
+        grid.appendChild(el);
+      });
+      boardCellsBuilt = true;
+    }
+
+    function updateHoverInfo(idx) {
+      const cell = BOARD_CELLS[idx];
+      const infoEl = document.getElementById('hoverCellInfo');
+      if (!cell || !roomState) return;
+      if (cell.type === 'property') {
+        const prop = roomState.properties[idx];
+        const tierInfo = prop ? COMPUTER_TIERS[prop.tier - 1] : COMPUTER_TIERS[cell.tier - 1];
+        const owner = prop ? roomState.players.find(p => p.id === prop.ownerId) : null;
+        infoEl.innerHTML = `
+          <span>#${idx} <b>${tierInfo.name}</b> ｜ 價格 ${tierInfo.price} 💰 ｜ 過路費 ${tierInfo.toll} 💰 ｜ ${owner ? `擁有者：${owner.name}` : '無人置產（可購買）'}</span>
+          <span class="text-sky-600 whitespace-nowrap">點擊自己電腦可升級</span>
+        `;
+      } else {
+        infoEl.innerHTML = `<span>#${idx} <b>${cell.icon} ${cell.name}</b> ｜ ${cell.desc || '特別格子'}</span><span class="text-sky-600">56 格環形棋盤</span>`;
+      }
+    }
+
+    function isMyTurnNow() {
+      if (!roomState || roomState.phase !== 'playing') return false;
+      const cp = roomState.players[roomState.currentTurnIdx];
+      if (!cp) return false;
+      if (roomState.isLocalDemo) return true; // 本地同畫面試玩允許輪流操控
+      return cp.id === myPlayerId;
+    }
+
+    function renderBoardAndHUD() {
+      buildBoardCellsOnce();
+      document.getElementById('gameRoomCode').textContent = roomState.code;
+      document.getElementById('connectionModeBadge').textContent = roomState.isLocalDemo ? '本地同畫面模式' : (isOnlineMode ? '雲端即時連線' : '本地模式');
+
+      const cp = roomState.players[roomState.currentTurnIdx];
+      const tk = getTokenObj(cp.token);
+      document.getElementById('turnBanner').innerHTML = `輪到：<span class="px-2 py-0.5 rounded-lg text-white" style="background:${tk.color}">${tk.emoji} ${cp.name}</span> ${cp.freePass ? '<span class="ml-1 text-xs bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">🎟️ 免答題</span>' : ''}`;
+
+      // 控制按鈕權限
+      const myTurn = isMyTurnNow();
+      const btnQ = document.getElementById('btnDrawQuestion');
+      const btnR = document.getElementById('btnRollDice');
+      const waitHint = document.getElementById('notMyTurnHint');
+      const diceText = document.getElementById('diceText');
+
+      if (myTurn) {
+        waitHint.classList.add('hidden');
+        btnQ.classList.remove('hidden');
+        btnR.classList.remove('hidden');
+
+        const canAnswer = roomState.turnStep === 'need_answer' && !cp.freePass;
+        const canRoll = roomState.turnStep === 'can_roll' || cp.freePass;
+
+        btnQ.disabled = !canAnswer;
+        btnR.disabled = !canRoll;
+        diceText.textContent = cp.freePass ? '免答題！可直接擲骰' : (canRoll ? '已解鎖！請擲骰子' : '等待答題');
+      } else {
+        waitHint.classList.remove('hidden');
+        waitHint.textContent = `⏳ 等待 ${cp.name} 操作中...`;
+        btnQ.classList.add('hidden');
+        btnR.classList.add('hidden');
+        diceText.textContent = `${cp.name} 回合`;
+      }
+
+      // 渲染 56 個格子內容與棋子
+      BOARD_CELLS.forEach(cell => {
+        const el = document.getElementById(`cell-${cell.index}`);
+        if (!el) return;
+        const playersHere = roomState.players.filter(p => p.pos === cell.index);
+        const tokensHtml = playersHere.map(p => {
+          const ptk = getTokenObj(p.token);
+          return `<span class="token-badge" style="background:${ptk.color}" title="${p.name}">${ptk.emoji}</span>`;
+        }).join('');
+
+        let bg = '#ffffff';
+        let topBar = '';
+        let centerLabel = `${cell.icon}`;
+        let subLabel = cell.name.slice(0, 4);
+
+        if (cell.type === 'start') { bg = '#dcfce7'; subLabel = '起點'; }
+        else if (cell.type === 'rest') { bg = '#e0f2fe'; subLabel = '休息'; }
+        else if (cell.type === 'bonus') { bg = '#fef9c3'; subLabel = cell.name.slice(0, 2); }
+        else if (cell.type === 'chance') { bg = '#f3e8ff'; subLabel = '機會'; }
+        else if (cell.type === 'fate') { bg = '#ffe4e6'; subLabel = '命運'; }
+        else if (cell.type === 'study') { bg = '#f8fafc'; subLabel = '+100'; }
+        else if (cell.type === 'property') {
+          const prop = roomState.properties[cell.index];
+          const tierInfo = prop ? COMPUTER_TIERS[prop.tier - 1] : COMPUTER_TIERS[cell.tier - 1];
+          bg = tierInfo.color;
+          subLabel = `${tierInfo.price}`;
+          if (prop) {
+            const owner = roomState.players.find(p => p.id === prop.ownerId);
+            const otk = owner ? getTokenObj(owner.token) : null;
+            topBar = `<div class="w-full text-[7px] text-white font-black text-center truncate" style="background:${otk ? otk.color : '#64748b'}">${otk ? otk.emoji : ''}Lv.${prop.tier}</div>`;
+          }
+        }
+
+        el.style.background = bg;
+        el.innerHTML = `
+          ${topBar}
+          <div class="text-[8px] text-slate-400 leading-none font-bold">${cell.index}</div>
+          <div class="text-xs leading-none">${centerLabel}</div>
+          <div class="text-[8px] font-black text-slate-700 leading-none truncate max-w-full">${subLabel}</div>
+          <div class="flex flex-wrap justify-center gap-0.5 min-h-[14px]">${tokensHtml}</div>
+        `;
+      });
+
+      // 渲染玩家狀態卡片（含 50,000 進度條與 SVG 鎖鏈 X 特效）
+      const statusGrid = document.getElementById('playersStatusGrid');
+      statusGrid.innerHTML = roomState.players.map((p, idx) => {
+        const ptk = getTokenObj(p.token);
+        const pct = Math.min(100, Math.floor((p.coins / TARGET_COINS) * 100));
+        const ownedCount = Object.values(roomState.properties).filter(pr => pr.ownerId === p.id).length;
+        const isCurrent = idx === roomState.currentTurnIdx;
+
+        // SVG 金屬鎖鏈 X 字型交叉特效
+        const chainSvg = p.skipTurns > 0 ? `
+          <div class="chain-overlay">
+            <svg viewBox="0 0 120 80" class="w-full h-full">
+              <line x1="10" y1="10" x2="110" y2="70" stroke="#475569" stroke-width="8" stroke-linecap="round"/>
+              <line x1="10" y1="10" x2="110" y2="70" stroke="#cbd5e1" stroke-width="4" stroke-dasharray="6,6" stroke-linecap="round"/>
+              <line x1="110" y1="10" x2="10" y2="70" stroke="#475569" stroke-width="8" stroke-linecap="round"/>
+              <line x1="110" y1="10" x2="10" y2="70" stroke="#cbd5e1" stroke-width="4" stroke-dasharray="6,6" stroke-linecap="round"/>
+              <rect x="34" y="26" width="52" height="28" rx="8" fill="#ef4444" stroke="#fff" stroke-width="2"/>
+              <text x="60" y="45" text-anchor="middle" fill="#fff" font-size="12" font-weight="900">暫停中</text>
+            </svg>
+          </div>
+        ` : '';
+
+        return `
+          <div class="relative rounded-xl p-2 bg-white border-2 transition ${isCurrent ? 'border-amber-400 shadow-md ring-2 ring-amber-200' : 'border-slate-200'}">
+            ${chainSvg}
+            <div class="flex items-center justify-between gap-1 mb-1">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="w-6 h-6 rounded-full flex items-center justify-center text-sm text-white shrink-0" style="background:${ptk.color}">${ptk.emoji}</span>
+                <span class="font-black text-xs text-slate-800 truncate">${p.name}</span>
+              </div>
+              <span class="text-xs font-black text-amber-600">💰 ${p.coins.toLocaleString()}</span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden mb-1">
+              <div class="h-full rounded-full transition-all duration-300" style="width:${pct}%; background:${ptk.color}"></div>
+            </div>
+            <div class="flex items-center justify-between text-[10px] font-bold text-slate-500">
+              <span>💻 ${ownedCount} 處｜🧩 CPU ${p.cpus}</span>
+              <span>${pct}% ${p.freePass ? '🎟️' : ''}</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // 冒險紀錄
+      const logEl = document.getElementById('gameLog');
+      logEl.innerHTML = roomState.logs.slice(0, 30).map(l => `<div class="bg-white px-2 py-1 rounded border border-slate-100 text-slate-700 font-medium">${l}</div>`).join('');
+    }
+
+    // -------------------- 回合切換與勝利判斷 --------------------
+    async function checkVictoryOrNextTurn(forceSkipAdvance = false) {
+      // 檢查是否有人達 50,000
+      const winner = roomState.players.find(p => p.coins >= TARGET_COINS);
+      if (winner) {
+        roomState.phase = 'ended';
+        roomState.winnerReason = `🎉 ${winner.name} 率先突破 50,000 金幣，奪得終極大富翁！`;
+        await saveRoomState(roomState);
+        return;
+      }
+
+      if (!forceSkipAdvance) {
+        roomState.currentTurnIdx = (roomState.currentTurnIdx + 1) % roomState.players.length;
+      }
+      roomState.turnStep = 'need_answer';
+
+      // 若下一位玩家處於鎖鏈暫停狀態，自動解除並跳過
+      let safety = 0;
+      while (roomState.players[roomState.currentTurnIdx].skipTurns > 0 && safety < roomState.players.length) {
+        const sp = roomState.players[roomState.currentTurnIdx];
+        sp.skipTurns -= 1;
+        roomState.logs.unshift(`⛓️ ${sp.name} 本回合被鎖鏈暫停，解除鎖鏈並跳過！`);
+        roomState.currentTurnIdx = (roomState.currentTurnIdx + 1) % roomState.players.length;
+        safety++;
+      }
+
+      await saveRoomState(roomState);
+    }
+
+    window.endGameNow = async function () {
+      if (!roomState) return;
+      roomState.phase = 'ended';
+      roomState.winnerReason = '🏁 老師提前結束本局，頒發結業電子徽章！';
+      await saveRoomState(roomState);
+    };
+
+    function showVictoryModal() {
+      const modal = document.getElementById('victoryModal');
+      modal.classList.remove('hidden');
+      document.getElementById('victoryReason').textContent = roomState.winnerReason;
+
+      const sorted = [...roomState.players].sort((a, b) => b.coins - a.coins);
+      const maxOwned = Math.max(...roomState.players.map(p => Object.values(roomState.properties).filter(pr => pr.ownerId === p.id).length), 0);
+      const maxCorrect = Math.max(...roomState.players.map(p => p.correctCount), 0);
+
+      document.getElementById('victoryRankList').innerHTML = sorted.map((p, i) => {
+        const tk = getTokenObj(p.token);
+        const owned = Object.values(roomState.properties).filter(pr => pr.ownerId === p.id).length;
+        const badges = [];
+        if (i === 0) badges.push('👑 終極大富翁');
+        if (owned > 0 && owned === maxOwned) badges.push('💻 置產大亨');
+        if (p.correctCount > 0 && p.correctCount === maxCorrect) badges.push('🧠 答題王');
+        return `
+          <div class="flex items-center justify-between p-3.5 rounded-2xl border-2 ${i === 0 ? 'bg-amber-50 border-amber-300' : 'bg-slate-50 border-slate-200'}">
+            <div class="flex items-center gap-3">
+              <span class="text-2xl font-black text-slate-400 w-6 text-center">${i + 1}</span>
+              <span class="text-2xl">${tk.emoji}</span>
+              <div>
+                <div class="font-black text-slate-800">${p.name}</div>
+                <div class="text-xs font-bold text-indigo-600">${badges.join(' • ') || '🌟 數位冒險家'}</div>
+              </div>
+            </div>
+            <div class="text-right">
+              <div class="font-black text-amber-600 text-lg">💰 ${p.coins.toLocaleString()}</div>
+              <div class="text-[11px] font-bold text-slate-500">置產 ${owned}｜答對 ${p.correctCount} 題</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // -------------------- 答題系統（答錯不可移動） --------------------
+    window.openQuestionModal = function () {
+      if (!isMyTurnNow()) return;
+      currentQuestion = QUESTION_BANK[Math.floor(Math.random() * QUESTION_BANK.length)];
+      document.getElementById('qCategory').textContent = `📚 ${currentQuestion.cat}`;
+      document.getElementById('qText').textContent = currentQuestion.q;
+      document.getElementById('qFeedback').classList.add('hidden');
+      document.getElementById('qCloseBtn').classList.add('hidden');
+
+      const optsDiv = document.getElementById('qOptions');
+      optsDiv.innerHTML = currentQuestion.opts.map((opt, idx) => `
+        <button onclick="window.submitAnswer(${idx})"
+          class="w-full text-left px-4 py-3 rounded-xl border-2 border-slate-200 hover:border-blue-400 hover:bg-blue-50 font-bold text-slate-700 transition">
+          ${['A', 'B', 'C', 'D'][idx]}. ${opt}
+        </button>
+      `).join('');
+
+      document.getElementById('questionModal').classList.remove('hidden');
+    };
+
+    window.submitAnswer = async function (idx) {
+      const fb = document.getElementById('qFeedback');
+      const closeBtn = document.getElementById('qCloseBtn');
+      const cp = roomState.players[roomState.currentTurnIdx];
+
+      document.querySelectorAll('#qOptions button').forEach(b => b.disabled = true);
+
+      if (idx === currentQuestion.ans) {
+        playCorrectSound();
+        cp.coins += 100;
+        cp.correctCount += 1;
+        roomState.turnStep = 'can_roll';
+        roomState.logs.unshift(`✅ ${cp.name} 答對題目獲得 +100 金幣，解鎖擲骰子！`);
+        fb.className = 'rounded-2xl p-3.5 text-sm font-bold mb-3 border-2 bg-emerald-50 border-emerald-300 text-emerald-800';
+        fb.innerHTML = `🎉 答對了！+100 金幣！<br><span class="text-xs font-medium">${currentQuestion.exp}</span>`;
+        closeBtn.textContent = '🎲 太棒了！去擲骰子';
+        closeBtn.dataset.result = 'correct';
+      } else {
+        playWrongSound();
+        roomState.logs.unshift(`❌ ${cp.name} 答錯題目，原地停留不可移動，換下一位。`);
+        fb.className = 'rounded-2xl p-3.5 text-sm font-bold mb-3 border-2 bg-rose-50 border-rose-300 text-rose-800';
+        fb.innerHTML = `😅 可惜答錯囉，本回合原地停留！<br><span class="text-xs font-medium">正解：${currentQuestion.opts[currentQuestion.ans]}｜${currentQuestion.exp}</span>`;
+        closeBtn.textContent = '換下一位玩家';
+        closeBtn.dataset.result = 'wrong';
+      }
+      fb.classList.remove('hidden');
+      closeBtn.classList.remove('hidden');
+    };
+
+    window.closeQuestionModal = async function () {
+      document.getElementById('questionModal').classList.add('hidden');
+      const res = document.getElementById('qCloseBtn').dataset.result;
+      if (res === 'wrong') {
+        await checkVictoryOrNextTurn(false);
+      } else {
+        await saveRoomState(roomState);
+      }
+    };
+
+    // -------------------- 擲骰子與移動 --------------------
+    window.rollMainDice = async function () {
+      if (!isMyTurnNow()) return;
+      const cp = roomState.players[roomState.currentTurnIdx];
+      if (roomState.turnStep !== 'can_roll' && !cp.freePass) return;
+
+      if (cp.freePass) {
+        cp.freePass = false;
+        roomState.logs.unshift(`🎟️ ${cp.name} 使用「免答題通行證」直接擲骰子！`);
+      }
+
+      playDiceSound();
+      const diceIcon = document.getElementById('diceIcon');
+      diceIcon.classList.add('dice-rolling');
+      roomState.turnStep = 'busy';
+      renderBoardAndHUD();
+
+      setTimeout(async () => {
+        diceIcon.classList.remove('dice-rolling');
+        const steps = Math.floor(Math.random() * 6) + 1;
+        document.getElementById('diceText').textContent = `擲出 ${steps} 步！`;
+        await movePlayerBySteps(cp, steps);
+      }, 450);
+    };
+
+    async function movePlayerBySteps(player, steps) {
+      const oldPos = player.pos;
+      let newPos = oldPos + steps;
+
+      // 通過起點判斷
+      if (steps > 0 && newPos >= TOTAL_CELLS) {
+        player.coins += PASS_START_BONUS;
+        roomState.logs.unshift(`🏁 ${player.name} 通過起點，領取 +${PASS_START_BONUS} 金幣！`);
+      }
+      newPos = ((newPos % TOTAL_CELLS) + TOTAL_CELLS) % TOTAL_CELLS;
+
+      // 檢查經過他人置產格時繳納過路費
+      if (steps > 0) {
+        for (let s = 1; s < steps; s++) {
+          const passIdx = (oldPos + s) % TOTAL_CELLS;
+          await chargeTollIfNeeded(player, passIdx, true);
+        }
+      }
+
+      player.pos = newPos;
+      roomState.logs.unshift(`🚶 ${player.name} ${steps >= 0 ? '前進' : '倒退'} ${Math.abs(steps)} 格，來到 #${newPos}「${BOARD_CELLS[newPos].name}」`);
+      await saveRoomState(roomState);
+
+      await handleLandingCell(player, newPos);
+    }
+
+    async function chargeTollIfNeeded(player, cellIdx, isPassing = false) {
+      const prop = roomState.properties[cellIdx];
+      if (!prop || prop.ownerId === player.id) return false;
+      const owner = roomState.players.find(p => p.id === prop.ownerId);
+      if (!owner) return false;
+      const tierInfo = COMPUTER_TIERS[prop.tier - 1];
+      const toll = tierInfo.toll;
+      const paid = Math.min(player.coins, toll);
+      player.coins = Math.max(0, player.coins - toll);
+      owner.coins += paid;
+      roomState.logs.unshift(`💸 ${player.name} ${isPassing ? '經過' : '停在'} #${cellIdx} ${owner.name} 的${tierInfo.name}，繳納過路費 ${toll} 金幣！`);
+      createToast(`${player.name} 繳納 ${toll} 過路費給 ${owner.name}！`, 'warn');
+      return true;
+    }
+
+    async function handleLandingCell(player, cellIdx) {
+      const cell = BOARD_CELLS[cellIdx];
+      if (cell.type === 'start') {
+        await checkVictoryOrNextTurn(false);
+      } else if (cell.type === 'rest') {
+        player.coins += 100;
+        roomState.logs.unshift(`☕ ${player.name} 護眼休息，獲得 +100 金幣！`);
+        await checkVictoryOrNextTurn(false);
+      } else if (cell.type === 'study') {
+        player.coins += 100;
+        roomState.logs.unshift(`⭐ ${player.name} 獲得數位補給 +100 金幣！`);
+        await checkVictoryOrNextTurn(false);
+      } else if (cell.type === 'bonus') {
+        const amt = cellIdx === 28 ? 300 : 200;
+        player.coins += amt;
+        roomState.logs.unshift(`${cell.icon} ${player.name} 觸發「${cell.name}」，獲得 +${amt} 金幣！`);
+        await checkVictoryOrNextTurn(false);
+      } else if (cell.type === 'chance') {
+        openCardModal('chance');
+      } else if (cell.type === 'fate') {
+        openCardModal('fate');
+      } else if (cell.type === 'property') {
+        const prop = roomState.properties[cellIdx];
+        if (!prop) {
+          openPropertyModal(cellIdx, 'buy');
+        } else if (prop.ownerId === player.id) {
+          openPropertyModal(cellIdx, 'upgrade');
+        } else {
+          await chargeTollIfNeeded(player, cellIdx, false);
+          await checkVictoryOrNextTurn(false);
+        }
+      } else {
+        await checkVictoryOrNextTurn(false);
+      }
+    }
+
+    // -------------------- 電腦置產與 CPU 升級 --------------------
+    window.onCellClick = function (idx) {
+      updateHoverInfo(idx);
+      if (!roomState || roomState.phase !== 'playing' || !isMyTurnNow()) return;
+      const cp = roomState.players[roomState.currentTurnIdx];
+      const prop = roomState.properties[idx];
+      if (prop && prop.ownerId === cp.id && prop.tier < 4) {
+        openPropertyModal(idx, 'upgrade', true);
+      }
+    };
+
+    function openPropertyModal(cellIdx, mode, isManualClick = false) {
+      const cell = BOARD_CELLS[cellIdx];
+      const cp = roomState.players[roomState.currentTurnIdx];
+      const prop = roomState.properties[cellIdx];
+      const titleEl = document.getElementById('propTitle');
+      const subEl = document.getElementById('propSub');
+      const actionsEl = document.getElementById('propActions');
+
+      if (mode === 'buy') {
+        const tierInfo = COMPUTER_TIERS[cell.tier - 1];
+        titleEl.textContent = `購買 #${cellIdx} ${tierInfo.name}`;
+        subEl.textContent = `價格：${tierInfo.price} 金幣｜他人經過/停留過路費：${tierInfo.toll} 金幣（1/5）`;
+        const canBuy = cp.coins >= tierInfo.price;
+        actionsEl.innerHTML = `
+          <button ${canBuy ? '' : 'disabled'} onclick="window.buyProperty(${cellIdx})"
+            class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-black shadow disabled:opacity-40">
+            💰 花費 ${tierInfo.price} 購買置產
+          </button>
+          <button onclick="window.closePropertyModal(${!isManualClick})"
+            class="w-full py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold">
+            暫不購買
+          </button>
+        `;
+      } else {
+        const curTier = COMPUTER_TIERS[prop.tier - 1];
+        const nextTier = prop.tier < 4 ? COMPUTER_TIERS[prop.tier] : null;
+        titleEl.textContent = `管理 #${cellIdx} ${curTier.name}`;
+        if (!nextTier) {
+          subEl.textContent = '這台已經是最高等級「超級電腦」囉！';
+          actionsEl.innerHTML = `<button onclick="window.closePropertyModal(${!isManualClick})" class="w-full py-2.5 rounded-xl bg-blue-500 text-white font-bold">太厲害了</button>`;
+        } else {
+          subEl.textContent = `升級成「${nextTier.name}」需消耗：1 個 CPU 道具 + 300 金幣（目前 CPU：${cp.cpus}）`;
+          const canUp = cp.cpus >= 1 && cp.coins >= UPGRADE_COST;
+          actionsEl.innerHTML = `
+            <button ${canUp ? '' : 'disabled'} onclick="window.upgradeProperty(${cellIdx}, ${!isManualClick})"
+              class="w-full py-3 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black shadow disabled:opacity-40">
+              ⚡ 消耗 1 CPU + 300 金幣升級
+            </button>
+            <button onclick="window.closePropertyModal(${!isManualClick})"
+              class="w-full py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold">
+              稍後再說
+            </button>
+          `;
+        }
+      }
+      document.getElementById('propertyModal').classList.remove('hidden');
+    }
+
+    window.buyProperty = async function (cellIdx) {
+      const cp = roomState.players[roomState.currentTurnIdx];
+      const cell = BOARD_CELLS[cellIdx];
+      const tierInfo = COMPUTER_TIERS[cell.tier - 1];
+      if (cp.coins < tierInfo.price) return;
+      cp.coins -= tierInfo.price;
+      roomState.properties[cellIdx] = { ownerId: cp.id, tier: cell.tier };
+      roomState.logs.unshift(`🏠 ${cp.name} 花費 ${tierInfo.price} 金幣買下 #${cellIdx} ${tierInfo.name}！`);
+      playCorrectSound();
+      document.getElementById('propertyModal').classList.add('hidden');
+      await checkVictoryOrNextTurn(false);
+    };
+
+    window.upgradeProperty = async function (cellIdx, endTurnAfter) {
+      const cp = roomState.players[roomState.currentTurnIdx];
+      const prop = roomState.properties[cellIdx];
+      if (!prop || prop.tier >= 4 || cp.cpus < 1 || cp.coins < UPGRADE_COST) return;
+      cp.cpus -= 1;
+      cp.coins -= UPGRADE_COST;
+      prop.tier += 1;
+      const newTier = COMPUTER_TIERS[prop.tier - 1];
+      roomState.logs.unshift(`⚡ ${cp.name} 消耗 1 CPU + 300 金幣，將 #${cellIdx} 升級為「${newTier.name}」！`);
+      playCorrectSound();
+      document.getElementById('propertyModal').classList.add('hidden');
+      if (endTurnAfter) {
+        await checkVictoryOrNextTurn(false);
+      } else {
+        await saveRoomState(roomState);
+      }
+    };
+
+    window.closePropertyModal = async function (endTurnAfter) {
+      document.getElementById('propertyModal').classList.add('hidden');
+      if (endTurnAfter) await checkVictoryOrNextTurn(false);
+    };
+
+    // -------------------- 機會卡 / 命運卡彈出抽卡特效 --------------------
+    function openCardModal(kind) {
+      const badge = document.getElementById('cardBadge');
+      const emoji = document.getElementById('cardEmoji');
+      const title = document.getElementById('cardTitle');
+      const desc = document.getElementById('cardDesc');
+      const area = document.getElementById('cardInteractiveArea');
+      const btn = document.getElementById('cardConfirmBtn');
+      area.innerHTML = '';
+      btn.classList.remove('hidden');
+
+      const cp = roomState.players[roomState.currentTurnIdx];
+
+      if (kind === 'chance') {
+        badge.textContent = '✨ 機會卡';
+        badge.className = 'inline-block text-xs font-black px-4 py-1 rounded-full mb-2 bg-purple-100 text-purple-700';
+        const roll = Math.floor(Math.random() * 4); // 4 種機會卡
+        if (roll === 0) {
+          const vals = [-6,-5,-4,-3,-2,-1,1,2,3,4,5,6];
+          const picked = vals[Math.floor(Math.random() * vals.length)];
+          pendingCardEffect = { type: 'move', steps: picked };
+          emoji.textContent = '🎲';
+          title.textContent = `12 面命運骰：${picked > 0 ? '+' : ''}${picked}`;
+          desc.textContent = picked > 0 ? `超幸運！前進 ${picked} 格！` : `哎呀！要往後退 ${Math.abs(picked)} 格囉！`;
+          btn.textContent = '立即移動';
+        } else if (roll === 1) {
+          pendingCardEffect = { type: 'coins', amount: 100 };
+          emoji.textContent = '💰';
+          title.textContent = '獲得 100 金幣';
+          desc.textContent = '數位小幫手送你 100 金幣加菜金！';
+          btn.textContent = '收下金幣';
+        } else if (roll === 2) {
+          pendingCardEffect = { type: 'teleport' };
+          emoji.textContent = '🌀';
+          title.textContent = '任意傳送門';
+          desc.textContent = '自行選擇要移動到哪一格（0～55）！';
+          area.innerHTML = `<input id="teleportInput" type="number" min="0" max="55" value="0" class="w-28 text-center font-black text-xl px-3 py-2 rounded-xl border-2 border-purple-300">`;
+          btn.textContent = '傳送！';
+        } else {
+          pendingCardEffect = { type: 'cpu' };
+          emoji.textContent = '🧩';
+          title.textContent = '獲得 CPU 升級道具！';
+          desc.textContent = '之後點擊自己的電腦置產格，即可消耗 1 CPU + 300 金幣升級！';
+          btn.textContent = '收下 CPU';
+        }
+      } else {
+        badge.textContent = '🔮 命運卡';
+        badge.className = 'inline-block text-xs font-black px-4 py-1 rounded-full mb-2 bg-rose-100 text-rose-700';
+        const roll = Math.floor(Math.random() * 5); // 5 種命運卡
+        if (roll === 0) {
+          pendingCardEffect = { type: 'cpu' };
+          emoji.textContent = '🧩';
+          title.textContent = '獲得 CPU 升級道具！';
+          desc.textContent = '強大的運算核心入手！快去升級你的電腦吧！';
+          btn.textContent = '收下 CPU';
+        } else if (roll === 1) {
+          pendingCardEffect = { type: 'lock' };
+          emoji.textContent = '⛓️';
+          title.textContent = '鎖鏈封印：暫停一回合';
+          desc.textContent = '選擇一位玩家暫停一回合遊戲（會被鎖鏈交叉鎖住）！';
+          const others = roomState.players.filter(p => p.id !== cp.id);
+          const targets = others.length ? others : [cp];
+          area.innerHTML = `<select id="lockTargetSelect" class="w-full px-3 py-2.5 rounded-xl border-2 border-rose-300 font-bold text-slate-800">${targets.map(p => `<option value="${p.id}">${getTokenObj(p.token).emoji} ${p.name}</option>`).join('')}</select>`;
+          btn.textContent = '鎖住目標！';
+        } else if (roll === 2) {
+          pendingCardEffect = { type: 'move', steps: -3 };
+          emoji.textContent = '↩️';
+          title.textContent = '系統重啟：倒退 3 格';
+          desc.textContent = '不小心碰到 Bug，先倒退 3 格檢查看看！';
+          btn.textContent = '倒退 3 格';
+        } else if (roll === 3) {
+          pendingCardEffect = { type: 'chooseForward' };
+          emoji.textContent = '⏩';
+          title.textContent = '加速推進：前進 1～6 格自選';
+          desc.textContent = '由你決定要往前走幾格！';
+          area.innerHTML = `<div class="flex justify-center gap-2">${[1,2,3,4,5,6].map(n => `<button type="button" onclick="window.applyForwardChoice(${n})" class="w-10 h-10 rounded-xl bg-amber-100 hover:bg-amber-300 font-black text-amber-900 border border-amber-300">${n}</button>`).join('')}</div>`;
+          btn.classList.add('hidden');
+        } else {
+          pendingCardEffect = { type: 'freepass' };
+          emoji.textContent = '🎟️';
+          title.textContent = '免答題通行證！';
+          desc.textContent = '下次輪到你擲骰子時，不用回答問題就能直接前進！';
+          btn.textContent = '收下通行證';
+        }
+      }
+
+      document.getElementById('cardModal').classList.remove('hidden');
+      playTone(660, 0.14, 'triangle');
+    }
+
+    window.applyForwardChoice = async function (n) {
+      document.getElementById('cardModal').classList.add('hidden');
+      const cp = roomState.players[roomState.currentTurnIdx];
+      await movePlayerBySteps(cp, n);
+    };
+
+    window.confirmCardEffect = async function () {
+      const cp = roomState.players[roomState.currentTurnIdx];
+      const eff = pendingCardEffect;
+      document.getElementById('cardModal').classList.add('hidden');
+      if (!eff) return await checkVictoryOrNextTurn(false);
+
+      if (eff.type === 'coins') {
+        cp.coins += eff.amount;
+        roomState.logs.unshift(`✨ ${cp.name} 抽卡獲得 +${eff.amount} 金幣！`);
+        await checkVictoryOrNextTurn(false);
+      } else if (eff.type === 'cpu') {
+        cp.cpus += 1;
+        roomState.logs.unshift(`🧩 ${cp.name} 抽卡獲得 1 個 CPU 升級道具！`);
+        await checkVictoryOrNextTurn(false);
+      } else if (eff.type === 'freepass') {
+        cp.freePass = true;
+        roomState.logs.unshift(`🎟️ ${cp.name} 獲得「免答題通行證」！`);
+        await checkVictoryOrNextTurn(false);
+      } else if (eff.type === 'move') {
+        await movePlayerBySteps(cp, eff.steps);
+      } else if (eff.type === 'teleport') {
+        const val = parseInt(document.getElementById('teleportInput').value, 10);
+        const target = isNaN(val) ? 0 : Math.max(0, Math.min(55, val));
+        cp.pos = target;
+        roomState.logs.unshift(`🌀 ${cp.name} 使用任意傳送門來到 #${target}「${BOARD_CELLS[target].name}」！`);
+        await saveRoomState(roomState);
+        await handleLandingCell(cp, target);
+      } else if (eff.type === 'lock') {
+        const targetId = document.getElementById('lockTargetSelect').value;
+        const target = roomState.players.find(p => p.id === targetId);
+        if (target) {
+          target.skipTurns += 1;
+          roomState.logs.unshift(`⛓️ ${cp.name} 使用鎖鏈封印，讓 ${target.name} 暫停一回合！`);
+        }
+        await checkVictoryOrNextTurn(false);
+      }
+    };
+
+    // -------------------- 啟動初始化 --------------------
+    window.addEventListener('DOMContentLoaded', () => {
+      renderTokenSelector();
+      initFirebase();
+      const params = new URLSearchParams(window.location.search);
+      const urlRoom = params.get('room');
+      if (urlRoom) {
+        document.getElementById('joinCodeInput').value = urlRoom.toUpperCase();
+      }
+    });
+  </script>
+</body>
+</html>
